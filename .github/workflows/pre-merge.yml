@@ -1,0 +1,243 @@
+# PRE-MERGE gate on GitHub - the same gates as Jenkinsfile.build (which runs on Gitea), the same
+# verdict scripts (ci-gate.py, build-pr-comment.py) and the same shape as trading.ai.backend's
+# .github/workflows/pre-merge.yml:
+#
+#   secret scan (gitleaks) | lint (ESLint, errors block) | unit tests (Jest) + coverage threshold
+#   | SAST (Semgrep) | SCA deps (Trivy fs on package-lock.json)
+#   | image build + scan (Trivy image; the Dockerfile runs the CRA production build with CI=true)
+#   -> "pre-merge gate" job: merges the verdicts, writes the table to the run summary and to a
+#      sticky PR comment, fails if any gate failed.
+#
+# Make "pre-merge / pre-merge gate" a required status check on main (branch protection),
+# otherwise a red run is advisory only. Post-merge (push, SBOM, cosign, deploy) stays on Jenkins.
+name: pre-merge
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pre-merge-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "24.12.0"         # Dockerfile build stage (node:24.12.0-bookworm)
+  MIN_COVERAGE: "12"              # Jest line coverage on 2026-12-04: 13.5% - raise as tests are added, never lower
+  FAIL_SEVERITIES: CRITICAL       # Jenkins FAIL_ON_HIGH=false: react-scripts 5 pins HIGHs in the build toolchain only
+  GITLEAKS_IMAGE: zricethezav/gitleaks:v8.30.1
+  TRIVY_IMAGE: aquasec/trivy:0.75.0
+  SEMGREP_IMAGE: semgrep/semgrep
+
+jobs:
+  secrets:
+    name: secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: gitleaks on tracked files
+        run: |
+          set -euo pipefail
+          mkdir .gitleaks-src
+          git archive HEAD | tar -x -C .gitleaks-src
+          rc=0
+          docker run --rm -v "$PWD:/src" "$GITLEAKS_IMAGE" \
+            dir /src/.gitleaks-src --redact --no-banner \
+            --report-format json --report-path /src/gitleaks-report.json || rc=$?
+          rm -rf .gitleaks-src
+          leaks=$(python3 -c "import json; print(len(json.load(open('gitleaks-report.json'))))" 2>/dev/null || echo "?")
+          python3 ci-gate.py result secrets "$rc" "$leaks leaks in tracked files"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gate-secrets
+          path: |
+            gate-results.json
+            gitleaks-report.json
+          if-no-files-found: ignore
+
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}", cache: npm }
+      - name: eslint react-app (errors block, warnings do not)
+        run: |
+          set -euo pipefail
+          npm ci --no-fund --no-audit
+          rc=0
+          # .eslintrc.ci.json, not an eslintConfig in package.json - see the Jenkinsfile.build header
+          npx eslint --no-eslintrc -c .eslintrc.ci.json src || rc=$?
+          python3 ci-gate.py result lint "$rc" "eslint react-app (errors block)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: gate-lint, path: gate-results.json, if-no-files-found: ignore }
+
+  tests:
+    name: unit tests & coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}", cache: npm }
+      - name: jest + coverage threshold
+        run: |
+          set -euo pipefail
+          npm ci --no-fund --no-audit
+          rc=0
+          CI=true npm test -- --coverage --watchAll=false --passWithNoTests || rc=$?
+          gate=0
+          python3 ci-gate.py result tests "$rc" "jest (react-scripts test)" || gate=1
+          python3 ci-gate.py coverage coverage/coverage-summary.json --min "$MIN_COVERAGE" || gate=1
+          exit "$gate"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gate-tests
+          path: |
+            gate-results.json
+            coverage/coverage-summary.json
+          if-no-files-found: ignore
+
+  semgrep:
+    name: SAST (Semgrep)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: semgrep --config=auto, fail on ERROR
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/src" "$SEMGREP_IMAGE" \
+            semgrep scan --config=auto --json --output=/src/semgrep-report.json /src
+          python3 ci-gate.py semgrep semgrep-report.json --fail-on ERROR
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gate-semgrep
+          path: |
+            gate-results.json
+            semgrep-report.json
+          if-no-files-found: ignore
+
+  sca-fs:
+    name: SCA dependencies (Trivy fs)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: trivy fs on package-lock.json (fail on FAIL_SEVERITIES with a fix)
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/src" "$TRIVY_IMAGE" fs \
+            --format json --output /src/trivy-fs-report.json \
+            --severity HIGH,CRITICAL /src
+          python3 ci-gate.py trivy trivy-fs-report.json --name sca-fs \
+            --fail-on "$FAIL_SEVERITIES" --ignore-unfixed
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gate-sca-fs
+          path: |
+            gate-results.json
+            trivy-fs-report.json
+          if-no-files-found: ignore
+
+  image:
+    name: image build & scan (Trivy image)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: docker build, scan the local tarball (nothing is pushed)
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          docker build -t "trading-ai-frontend:$SHA" .
+          docker save -o image.tar "trading-ai-frontend:$SHA"
+          docker run --rm -v "$PWD:/out" "$TRIVY_IMAGE" image \
+            --input /out/image.tar \
+            --format json --output /out/trivy-image-report.json \
+            --severity HIGH,CRITICAL
+          rm -f image.tar
+          python3 ci-gate.py trivy trivy-image-report.json --name sca-image \
+            --fail-on "$FAIL_SEVERITIES" --ignore-unfixed
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gate-image
+          path: |
+            gate-results.json
+            trivy-image-report.json
+          if-no-files-found: ignore
+
+  gate:
+    name: pre-merge gate
+    needs: [secrets, lint, tests, semgrep, sca-fs, image]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, sparse-checkout: build-pr-comment.py, sparse-checkout-cone-mode: false }
+      - uses: actions/download-artifact@v4
+        with: { pattern: gate-*, path: gates }
+      - name: Merge verdicts and render the table
+        env:
+          CI_MODE: gate
+          COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BUILD_NUMBER: ${{ github.run_number }}
+          BUILD_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          BUILD_RESULT: ${{ contains(needs.*.result, 'failure') && 'FAILURE' || (contains(needs.*.result, 'cancelled') && 'ABORTED' || 'SUCCESS') }}
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(find gates -name gate-results.json)
+          if [ "${#files[@]}" -gt 0 ]; then jq -s 'add' "${files[@]}" > gate-results.json; else echo '{}' > gate-results.json; fi
+          python3 build-pr-comment.py > comment.json
+          jq -r .body comment.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Sticky PR comment
+        if: github.event_name == 'pull_request'
+        continue-on-error: true      # fork PRs get a read-only token
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          marker='<!-- pre-merge-gate -->'
+          body="$(jq -r .body comment.json)"$'\n'"$marker"
+          id=$(gh api "repos/$REPO/issues/$PR/comments" --paginate \
+                 -q ".[] | select(.user.login == \"github-actions[bot]\" and (.body | contains(\"$marker\"))) | .id" | tail -1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" -f body="$body" > /dev/null
+          else
+            gh api -X POST "repos/$REPO/issues/$PR/comments" -f body="$body" > /dev/null
+          fi
+      - name: Verdict
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "job results: $RESULTS"
+          for r in $RESULTS; do
+            if [ "$r" != "success" ]; then echo "::error::PRE-MERGE gate failed - do not merge"; exit 1; fi
+          done
+          echo "PRE-MERGE gate passed"

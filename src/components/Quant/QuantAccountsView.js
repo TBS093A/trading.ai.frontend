@@ -6,11 +6,13 @@ import { LineChart } from '../Stats/charts/MiniCharts';
 import { money, signedMoney, pctSigned, price, dateTime, tone, dash } from '../Trading/tradingFormat';
 import useLoad, { errorText } from './useLoad';
 import {
-  EXCHANGES, QUANT_EVENT_LABELS, topWeights, rebalanceRow, cleanStreakDays, num, pctOf,
+  EXCHANGES, QUANT_EVENT_LABELS, topWeights, rebalanceRow, cleanStreakDays, num, pctOf, signed, factorLabel,
 } from './quantFormat';
 import './Quant.css';
 
 const TESTNET_CLEAN_DAYS = 14;
+// |X^T w| above this after neutralization means something went wrong (exposures are z-scores, gross <= leverage)
+const EXPOSURE_WARN = 0.05;
 
 const Tile = ({ label, value, sub, cls, title }) => (
   <div className="sm-tile" title={title}>
@@ -26,6 +28,13 @@ const NewAccountForm = ({ onCreated, onCancel }) => {
   const [form, setForm] = useState({
     name: '', exchange: 'paper', starting_equity: 10000, leverage: 2, max_weight: 0.1, target_vol_annual: 0.2,
   });
+  const [neutralize, setNeutralize] = useState(null);   // null = backend default until the list loads
+  const [{ data: risk }] = useLoad(async () => (await api.getQuantRiskFactors()).data, []);
+  const factors = risk?.factors || [];
+  const chosen = neutralize ?? risk?.default ?? [];
+  const toggle = (name) => setNeutralize(
+    chosen.includes(name) ? chosen.filter((n) => n !== name) : factors.map((f) => f.name).filter((n) => n === name || chosen.includes(n)),
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
@@ -40,6 +49,7 @@ const NewAccountForm = ({ onCreated, onCancel }) => {
         exchange: form.exchange,
         settings: {
           leverage: Number(form.leverage), max_weight: Number(form.max_weight), target_vol_annual: Number(form.target_vol_annual),
+          ...(neutralize ? { neutralize } : {}),
         },
       };
       if (form.exchange === 'paper') body.starting_equity = Number(form.starting_equity);
@@ -76,6 +86,22 @@ const NewAccountForm = ({ onCreated, onCancel }) => {
           <input className="input" type="number" min="0.01" max="1" step="0.01" value={form.max_weight} onChange={set('max_weight')} /></label>
         <label className="add-field"><span className="stats-label">Docelowa zmienność roczna</span>
           <input className="input" type="number" min="0.02" max="2" step="0.01" value={form.target_vol_annual} onChange={set('target_vol_annual')} /></label>
+        {factors.length > 0 && (
+          <fieldset className="quant-factors">
+            <legend className="stats-label">Neutralizacja faktorów ryzyka</legend>
+            {factors.map((f) => (
+              <label key={f.name} className="quant-factor" title={f.doc}>
+                <input type="checkbox" checked={chosen.includes(f.name)} onChange={() => toggle(f.name)} />
+                <span>{factorLabel(f.name)}</span>
+              </label>
+            ))}
+            <span className="stats-muted">
+              {chosen.length ? 'Portfel bez ekspozycji na zaznaczone faktory - zostaje tylko alfa wzorów.'
+                : 'Bez neutralizacji: tylko neutralność dolarowa (long = short).'}
+              {risk?.research && ` Sito i monitor neutralizują: ${risk.research.map(factorLabel).join(', ') || 'nic'}.`}
+            </span>
+          </fieldset>
+        )}
         {error && <div className="stats-error">{error}</div>}
         <div className="form-actions">
           <button type="button" className="btn-small" onClick={onCancel}>Anuluj</button>
@@ -148,6 +174,7 @@ const AccountDetail = ({ accountId, onBack }) => {
           <p className="stats-subtitle">
             {exchangeLabel(a.exchange)} · dźwignia {view.settings?.leverage ?? dash}× · maks. waga {pctOf(view.settings?.max_weight, 0)}
             {' '}· vol {pctOf(view.settings?.target_vol_annual, 0)} · statusy wzorów: {(view.settings?.formula_statuses || []).join(', ')}
+            {' '}· neutralizacja: {(view.settings?.neutralize || []).map(factorLabel).join(', ') || 'brak'}
           </p>
         </div>
         <div className="sm-actions">
@@ -235,6 +262,7 @@ const AccountDetail = ({ accountId, onBack }) => {
               <table className="stats-table">
                 <thead><tr><th>Kiedy</th><th>Status</th><th className="num">Wzory</th><th className="num">Zlecenia</th><th className="num">Wypełn.</th>
                   <th className="num">Obrót</th><th className="num">Opłaty</th><th className="num">Funding</th><th className="num">Kapitał</th>
+                  <th className="num" title="Największa ekspozycja portfela na neutralizowany faktor (X^T w); blisko 0 = neutralizacja działa">Ekspozycja</th>
                   {isExchange && <th className="num" title="Różnice pozycji przed / po wykonaniu">Rekoncyl.</th>}<th>Powód</th></tr></thead>
                 <tbody>
                   {rows.map((r) => (
@@ -248,6 +276,8 @@ const AccountDetail = ({ accountId, onBack }) => {
                       <td className="num">{r.fees == null ? dash : money(r.fees, cur)}</td>
                       <td className="num">{r.funding == null ? dash : signedMoney(-r.funding, cur)}</td>
                       <td className="num">{r.equity == null ? dash : money(r.equity, cur, 0)}</td>
+                      <td className={`num ${r.exposure && r.exposure.max > EXPOSURE_WARN ? 'warn' : ''}`} title={r.exposure?.title}>
+                        {r.exposure ? `${factorLabel(r.exposure.name)} ${signed(r.exposure.value, 3)}` : dash}</td>
                       {isExchange && <td className={`num ${r.reconcileAfter > 0 ? 'neg' : ''}`}>{r.reconcileBefore} / {r.reconcileAfter}</td>}
                       <td className="sig-reason">{r.reason || ''}</td>
                     </tr>

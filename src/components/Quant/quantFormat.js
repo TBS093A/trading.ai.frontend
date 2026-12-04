@@ -89,7 +89,25 @@ export const rebalanceRow = (r) => {
     id: r.id, at: r.at, status: r.status, reason: r.reason,
     orders: s.orders ?? 0, fills: s.fills ?? 0, turnover: s.turnover, equity: s.equity, fees: s.fees,
     funding: s.funding, formulas: s.formulas, reconcileBefore: s.reconcile_before ?? 0,
-    reconcileAfter: s.reconcile_after ?? 0,
+    reconcileAfter: s.reconcile_after ?? 0, exposure: factorExposure(s.factor_exposure),
+  };
+};
+
+// Factor names the backend accepts in the account setting `neutralize` (GET /quant/risk/factors)
+export const FACTOR_LABELS = {
+  market: 'Beta do BTC', size: 'Wielkość (płynność)', momentum: 'Momentum', volatility: 'Zmienność',
+};
+export const factorLabel = (name) => FACTOR_LABELS[name] || name;
+
+// Portfolio exposure per neutralized factor (X^T w) after a rebalance: the largest one by absolute value
+// for the table cell, all of them for the tooltip. Near zero = neutralization worked.
+export const factorExposure = (exposure) => {
+  const entries = Object.entries(exposure || {}).filter(([, v]) => v != null && !Number.isNaN(Number(v)));
+  if (!entries.length) return null;
+  const [name, value] = entries.reduce((a, b) => (Math.abs(b[1]) > Math.abs(a[1]) ? b : a));
+  return {
+    name, value, max: Math.abs(value),
+    title: entries.map(([k, v]) => `${factorLabel(k)}: ${signed(v, 3)}`).join('\n'),
   };
 };
 

@@ -410,6 +410,9 @@ const api = {
   createQuantAccount: (body) =>
     axiosInstance.post('/quant/accounts', body),
 
+  getQuantRiskFactors: () =>
+    axiosInstance.get('/quant/risk/factors'),
+
   getQuantRebalances: (accountId, limit = 60) =>
     axiosInstance.get(`/quant/accounts/${accountId}/rebalances`, { params: { limit } }),
 
