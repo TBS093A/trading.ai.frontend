@@ -378,6 +378,59 @@ const api = {
     axiosInstance.get(`/trading/signals/${signalId}/trace`),
 
   // ==================
+  // QUANT FORMULAS (registry, monitor, formula accounts, research; writes are admin-only)
+  // ==================
+  getQuantFormulas: (status = null, limit = 200) =>
+    axiosInstance.get('/quant/formulas', { params: { limit, ...(status ? { status } : {}) } }),
+
+  getQuantFormula: (formulaId) =>
+    axiosInstance.get(`/quant/formulas/${formulaId}`),
+
+  getQuantFormulaTrace: (formulaId) =>
+    axiosInstance.get(`/quant/formulas/${formulaId}/trace`),
+
+  getQuantFormulaDaily: (formulaId) =>
+    axiosInstance.get(`/quant/formulas/${formulaId}/daily`),
+
+  promoteQuantFormula: (formulaId) =>
+    axiosInstance.post(`/quant/formulas/${formulaId}/promote`),
+
+  retireQuantFormula: (formulaId, reason = '') =>
+    axiosInstance.post(`/quant/formulas/${formulaId}/retire`, { reason }),
+
+  getQuantMonitorReport: (includeRetired = false) =>
+    axiosInstance.get('/quant/monitor/report', { params: { include_retired: includeRetired } }),
+
+  getQuantAccounts: () =>
+    axiosInstance.get('/quant/accounts'),
+
+  getQuantAccount: (accountId) =>
+    axiosInstance.get(`/quant/accounts/${accountId}`),
+
+  createQuantAccount: (body) =>
+    axiosInstance.post('/quant/accounts', body),
+
+  getQuantRebalances: (accountId, limit = 60) =>
+    axiosInstance.get(`/quant/accounts/${accountId}/rebalances`, { params: { limit } }),
+
+  getQuantFills: (accountId, limit = 200) =>
+    axiosInstance.get(`/quant/accounts/${accountId}/fills`, { params: { limit } }),
+
+  getQuantTrialStats: () =>
+    axiosInstance.get('/quant/trials/stats'),
+
+  getQuantResearchRuns: (limit = 50) =>
+    axiosInstance.get('/quant/research/runs', { params: { limit } }),
+
+  // Admin: background tasks (202 + task_id)
+  runQuantResearch: (generator, n = null) =>
+    axiosInstance.post('/quant/research/runs', { generator, ...(n ? { n } : {}) }),
+  runQuantGenerator: () => axiosInstance.post('/quant/generator/run'),
+  runQuantPromotion: () => axiosInstance.post('/quant/registry/promote'),
+  runQuantRebalance: () => axiosInstance.post('/quant/rebalance'),
+  runQuantMonitor: () => axiosInstance.post('/quant/monitor'),
+
+  // ==================
   // TECHNICAL ANALYSIS
   // ==================
   getTechnicalAnalysis: (assetId, interval, startTimestamp = null, endTimestamp = null, limit = 100) =>

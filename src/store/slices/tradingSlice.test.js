@@ -43,6 +43,15 @@ test('create adds the account; 409 keeps the API message', async () => {
   expect(store.getState().trading.save).toEqual({ status: 'failed', error: 'nie udało się utworzyć konta: nazwa zajęta' });
 });
 
+test('formula accounts stay out of the setups account list', async () => {
+  const store = makeStore();
+  api.getTradingAccounts.mockResolvedValueOnce({ data: { accounts: [
+    { id: 1, strategy: 'setups' }, { id: 2, strategy: 'formula' }, { id: 3 },
+  ] } });
+  await store.dispatch(fetchTradingAccounts());
+  expect(store.getState().trading.accounts.list.map((a) => a.id)).toEqual([1, 3]);
+});
+
 test('kill switch and updates replace the account in the list', async () => {
   const store = makeStore();
   api.getTradingAccounts.mockResolvedValueOnce({ data: { accounts: [{ id: 1, kill_switch: false, enabled: true }] } });
