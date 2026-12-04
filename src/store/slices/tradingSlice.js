@@ -31,7 +31,8 @@ export const fetchTradingAccounts = createAsyncThunk(
   async (_, { rejectWithValue }) => {
     try {
       const { data } = await api.getTradingAccounts();
-      return data.accounts || [];
+      // formula accounts (strategy='formula') have their own view under Quant formulas
+      return (data.accounts || []).filter((a) => (a.strategy || 'setups') === 'setups');
     } catch (error) {
       return rejectWithValue(formatApiError(error, 'Nie udało się wczytać kont'));
     }

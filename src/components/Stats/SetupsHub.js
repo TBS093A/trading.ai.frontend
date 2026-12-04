@@ -5,6 +5,10 @@ import TrackedAssetsView from './TrackedAssetsView';
 import StrengthModelView from './StrengthModelView';
 import BenchmarksView from './BenchmarksView';
 import TradingView from '../Trading/TradingView';
+import FormulasView from '../Quant/FormulasView';
+import MonitorReportView from '../Quant/MonitorReportView';
+import QuantAccountsView from '../Quant/QuantAccountsView';
+import GeneratorsView from '../Quant/GeneratorsView';
 import './AlertsViews.css';
 
 /**
@@ -26,6 +30,15 @@ export const DASHBOARD_GROUPS = {
   trading: {
     title: 'Trading',
     tabs: [{ key: 'accounts', label: 'Konta', Component: TradingView }],
+  },
+  quant: {
+    title: 'Wzory quant',
+    tabs: [
+      { key: 'formulas', label: 'Wzory', Component: FormulasView },
+      { key: 'report', label: 'Realne vs backtest', Component: MonitorReportView },
+      { key: 'accounts', label: 'Konta', Component: QuantAccountsView },
+      { key: 'generators', label: 'Generatory', Component: GeneratorsView },
+    ],
   },
   alerts: {
     title: 'Alerty i śledzone assety',
