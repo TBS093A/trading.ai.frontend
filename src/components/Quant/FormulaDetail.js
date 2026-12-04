@@ -9,7 +9,7 @@ import {
   STATUS_LABELS, periodRows, backtestSeries, cumulativeEquity, rollingMean, num, signed, pctOf,
 } from './quantFormat';
 
-const MIN_PAPER_DAYS = 30;
+const DEFAULT_MIN_PAPER_DAYS = 60;   // backend: RegistrySettings.min_paper_days (QUANT_MIN_PAPER_DAYS)
 
 const FormulaLink = ({ f, onOpen }) => (
   <button type="button" className="link-btn quant-formula" onClick={() => onOpen(f.id)} title={f.hypothesis || ''}>
@@ -64,6 +64,7 @@ const FormulaDetail = ({ formulaId, onBack }) => {
   const rows = periodRows(f.metrics);
   const series = backtestSeries(f.backtests);
   const paperDays = f.status === 'paper' ? Math.floor((Date.now() - f.status_changed_at) / 86400000) : null;
+  const minPaperDays = f.min_paper_days ?? DEFAULT_MIN_PAPER_DAYS;
   const rankIcs = days.map((d) => d.rank_ic);
   const rolling = rollingMean(rankIcs, 30);
   const devIc = f.metrics?.dev?.rank_ic_mean;
@@ -97,8 +98,8 @@ const FormulaDetail = ({ formulaId, onBack }) => {
         {isAdmin && ['paper', 'live'].includes(f.status) && (
           <div className="sm-actions">
             {f.status === 'paper' && (
-              <button className="btn-small primary" disabled={busy || paperDays < MIN_PAPER_DAYS}
-                title={paperDays < MIN_PAPER_DAYS ? `Live po ${MIN_PAPER_DAYS} dniach paper (teraz ${paperDays})` : 'Promocja paper → live'}
+              <button className="btn-small primary" disabled={busy || paperDays < minPaperDays}
+                title={paperDays < minPaperDays ? `Live po ${minPaperDays} dniach paper (teraz ${paperDays})` : 'Promocja paper → live'}
                 onClick={() => act(() => api.promoteQuantFormula(f.id))}>Promuj do live</button>
             )}
             <button className="btn-small" disabled={busy} onClick={() => setRetiring(true)}>Emerytura</button>
@@ -116,7 +117,7 @@ const FormulaDetail = ({ formulaId, onBack }) => {
 
       <section className="sm-card">
         <h3 className="sm-card-title">Wyniki w okresach oceny</h3>
-        <p className="sm-card-sub">DEV i VALIDATION z sita; HOLDOUT (ostatnie 60 dni) sprawdzany raz, przy promocji.</p>
+        <p className="sm-card-sub">DEV i VALIDATION z sita; HOLDOUT (ostatnie 90 dni) sprawdzany raz, przy promocji.</p>
         <div className="stats-table-wrap">
           {rows.length === 0 ? <div className="stats-empty">Brak metryk</div> : (
             <table className="stats-table">
