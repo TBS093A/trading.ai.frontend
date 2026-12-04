@@ -72,6 +72,10 @@ button.quant-formula { max-width: 100%; text-align: left; }
 
 .quant-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--spacing-sm); }
 .quant-form .form-actions { grid-column: 1 / -1; }
+.quant-factors { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-sm) var(--spacing-md);
+  margin: 0; padding: var(--spacing-sm); border: 1px solid var(--border-secondary); border-radius: var(--radius-sm); }
+.quant-factors .stats-muted { flex-basis: 100%; font-size: 0.75rem; }
+.quant-factor { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; cursor: pointer; }
 
 .quant-stages { display: flex; flex-wrap: wrap; gap: 4px; }
 .quant-stages span { font-size: 0.7rem; color: var(--text-muted); padding: 1px 6px; border: 1px solid var(--border-secondary); border-radius: var(--radius-sm); }

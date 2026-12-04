@@ -1,7 +1,19 @@
 import {
   periodRows, backtestSeries, cumulativeEquity, rollingMean, topWeights, generatorRows, stageBreakdown,
-  rebalanceRow, cleanStreakDays, edgeVerdict, signed, pctOf,
+  rebalanceRow, cleanStreakDays, edgeVerdict, signed, pctOf, factorExposure, factorLabel,
 } from './quantFormat';
+
+test('factor exposure picks the largest by absolute value and lists all in the title', () => {
+  const e = factorExposure({ market: 0.002, size: -0.031, momentum: null });
+  expect(e).toMatchObject({ name: 'size', value: -0.031, max: 0.031 });
+  expect(e.title.split('\n')).toHaveLength(2);
+  expect(e.title).toContain('Beta do BTC');
+  expect(factorExposure({})).toBeNull();
+  expect(factorExposure(undefined)).toBeNull();
+  expect(rebalanceRow({ id: 1, summary_json: { factor_exposure: { market: 0.01 } } }).exposure.name).toBe('market');
+  expect(rebalanceRow({ id: 2, summary_json: {} }).exposure).toBeNull();
+  expect(factorLabel('unknown_factor')).toBe('unknown_factor');
+});
 
 test('period rows follow DEV, VALIDATION, HOLDOUT and skip missing periods', () => {
   const rows = periodRows({ holdout: { sharpe_net: 0.8 }, dev: { sharpe_net: 1.5, rank_ic_mean: 0.03 } });
